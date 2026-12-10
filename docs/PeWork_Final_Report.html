@@ -171,30 +171,30 @@
     <strong>Executive Summary:</strong> PeWork investigates the detection of fraudulent product reviews using XGBoost models trained on Amazon data and evaluates cross-platform generalization to 358k Yelp restaurant reviews. We introduce strict causal point-in-time splits, empirical decile probability calibration, and a production Streamlit decision-support application with real-time text highlighting and what-if counterfactual sensitivity.
   </div>
 
-  <h2>1. Team Breakdown & Pipeline Architecture</h2>
+  <h2>1. Pipeline Architecture &amp; Modules</h2>
   <table>
     <thead>
       <tr>
-        <th>Team Module</th>
+        <th>Module</th>
         <th>Engineering Scope</th>
-        <th>Core Deliverables & Contributions</th>
+        <th>Core Deliverables &amp; Contributions</th>
       </tr>
     </thead>
     <tbody>
       <tr>
-        <td><strong>Person A</strong></td>
-        <td>Amazon Model Development & Split Design</td>
+        <td><strong>Training (<code>src/training/</code>)</strong></td>
+        <td>Amazon Model Development &amp; Split Design</td>
         <td>GPU XGBoost baseline, temporal history notebooks, product-disjoint 74,192 holdout split, baseline SHAP feature audit.</td>
       </tr>
       <tr>
-        <td><strong>Person B</strong></td>
-        <td>Label Audit & Rating Ablations</td>
-        <td>Deconstructed label pathways (removals vs. heuristics), rating-family hierarchy (Tiers 1 & 2), and discovery of the 3-Product Outlier Anomaly.</td>
+        <td><strong>Analysis (<code>src/analysis/</code>)</strong></td>
+        <td>Label Audit &amp; Rating Ablations</td>
+        <td>Deconstructed label pathways (removals vs. heuristics), rating-family hierarchy (Tiers 1 &amp; 2), and discovery of the 3-Product Outlier Anomaly.</td>
       </tr>
       <tr>
-        <td><strong>Person C</strong></td>
-        <td>Cross-Platform Transfer & Production UI</td>
-        <td>36 cohort transfer evaluations (Amazon→Yelp), unified 87-run experiment log, Streamlit dashboard, calibration & batch triage.</td>
+        <td><strong>Evaluation &amp; UI (<code>src/evaluation/</code>, <code>app.py</code>)</strong></td>
+        <td>Cross-Platform Transfer &amp; Production UI</td>
+        <td>36 cohort transfer evaluations (Amazon→Yelp), unified 87-run experiment log, Streamlit dashboard, calibration &amp; batch triage.</td>
       </tr>
     </tbody>
   </table>
@@ -398,7 +398,7 @@
   </div>
 
   <h2>5. Empirical Decile Probability Calibration</h2>
-  <p>Person A's audit uncovered severe miscalibration in uncalibrated raw scores: in the top score decile (mean predicted probability 99.6%), the empirical fraud rate was only 55.8%. To resolve this for production triage, we mapped raw model outputs through holdout deciles using monotonic interpolation:</p>
+  <p>The holdout calibration audit uncovered severe miscalibration in uncalibrated raw scores: in the top score decile (mean predicted probability 99.6%), the empirical fraud rate was only 55.8%. To resolve this for production triage, we mapped raw model outputs through holdout deciles using monotonic interpolation:</p>
   <pre><code>RAW_CAL_POINTS = np.array([0.0, 0.015, 0.025, 0.033, 0.042, 0.053, 0.068, 0.095, 0.208, 0.875, 0.996, 1.0])
 OBS_CAL_POINTS = np.array([0.03, 0.0389, 0.0379, 0.0438, 0.0484, 0.0631, 0.0817, 0.1107, 0.1969, 0.8378, 0.5580, 0.60])
 

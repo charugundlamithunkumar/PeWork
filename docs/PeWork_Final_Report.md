@@ -10,23 +10,23 @@
 
 Online customer review manipulation undermines consumer trust and distorts digital market efficiency. The **PeWork** system investigates the feasibility, empirical limits, and deployment challenges of screening manipulated product reviews using machine learning. Trained on Amazon consumer product reviews, the system evaluates how well gradient-boosted decision trees (XGBoost) generalize across temporal splits and transfer across domains to Yelp restaurant reviews.
 
-### Team Division of Responsibilities
+### System Pipeline Architecture
 
 ```
                                   PeWork Engineering Pipeline
                                   
     ┌───────────────────────────┐      ┌───────────────────────────┐      ┌───────────────────────────┐
-    │         Person A          │      │         Person B          │      │         Person C          │
-    │  Amazon Model Development │ ───► │  Label & Sensitivity Audit│ ───► │ Transfer Eval & Web App   │
+    │    1. Model Training      │      │   2. Audit & Ablations    │      │ 3. Transfer & Web App     │
+    │  Amazon Baseline & Splits │ ───► │  Label & Sensitivity Audit│ ───► │ Transfer Eval & Dashboard │
     │  • XGBoost GPU baseline   │      │  • 32-feat rating ablation│      │  • Amazon-to-Yelp transfer│
     │  • Point-in-time history  │      │  • 3-product probe        │      │  • Production Streamlit UI│
     │  • 74,192 holdout split   │      │  • Label pathway breakdown│      │  • Explainable triage     │
     └───────────────────────────┘      └───────────────────────────┘      └───────────────────────────┘
 ```
 
-* **Person A (Amazon Model Development & Split Design):** Engineered the GPU XGBoost baseline and prospective point-in-time history pipelines. Created the product-disjoint 74,192-review holdout split and conducted the initial holdout audit.
-* **Person B (Label Audit & Sensitivity Probes):** Deconstructed Amazon positive label pathways (reconciling platform removals vs. seller 5-star heuristics), defined the rating-derived feature hierarchy (Tiers 1 & 2), and uncovered the "3-Product Outlier Anomaly" through paired product bootstrapping.
-* **Person C (Cross-Platform Transfer & Production Decision Support):** Evaluated 36 model-cohort configurations across Amazon and Yelp, constructed the unified 87-experiment team results log, and engineered the production Streamlit decision-support application featuring real-time phrase highlighting, empirical probability calibration, counterfactual sensitivity analysis, and batch triage.
+* **Amazon Model Development & Split Design (`src/training/`):** Engineered the GPU XGBoost baseline and prospective point-in-time history pipelines. Created the product-disjoint 74,192-review holdout split and conducted the initial holdout audit.
+* **Label Audit & Sensitivity Probes (`src/analysis/`):** Deconstructed Amazon positive label pathways (reconciling platform removals vs. seller 5-star heuristics), defined the rating-derived feature hierarchy (Tiers 1 & 2), and uncovered the "3-Product Outlier Anomaly" through paired product bootstrapping.
+* **Cross-Platform Transfer & Production Decision Support (`src/evaluation/`, `app.py`):** Evaluated 36 model-cohort configurations across Amazon and Yelp, constructed the unified 87-experiment results log, and engineered the production Streamlit decision-support application featuring real-time phrase highlighting, empirical probability calibration, counterfactual sensitivity analysis, and batch triage.
 
 ---
 
@@ -129,7 +129,7 @@ Actual Positive         4,822 (FN)        10,144 (TP)                   20,336 (
 
 ## 4. Empirical Score Calibration
 
-A critical flaw in standard raw classification outputs is overconfidence. Person A's audit uncovered severe miscalibration in the top score decile of the raw baseline:
+A critical flaw in standard raw classification outputs is overconfidence. The holdout calibration audit uncovered severe miscalibration in the top score decile of the raw baseline:
 
 $$\mathbb{E}[\hat{y} \mid \text{Decile } 10] = 0.9955 \quad \text{vs.} \quad P(y = 1 \mid \text{Decile } 10) = 0.5580$$
 
@@ -167,9 +167,9 @@ Our audit identifies three root causes for this transfer failure:
 
 ---
 
-## 6. The Production Decision Support System (`Person C/app.py`)
+## 6. The Production Decision Support System (`app.py`)
 
-To translate these findings into operational trust and safety workflows, `Person C/app.py` delivers a production Streamlit application:
+To translate these findings into operational trust and safety workflows, `app.py` delivers a production Streamlit application:
 
 ```
 +---------------------------------------------------------------------------------------------------+
@@ -230,6 +230,6 @@ To extend this work toward a conference publication (ACM SIGIR / EMNLP Industry 
 
 ## 8. Verification & Reproducibility Statement
 
-* **Executable Codebase:** All scripts compile with zero syntax errors via `Person C\.venv\Scripts\python.exe`.
-* **Zero Fabrications:** All confusion matrix counts, F1 scores, ROC-AUC values, and ablation percentages cited in this report are programmatically generated by `Person C/generate_audit_artifacts.py` directly from `amazon_predictions.parquet`, `yelp_predictions.parquet`, and `Person B` experimental logs.
+* **Executable Codebase:** All modules compile cleanly and run from the project root.
+* **Zero Fabrications:** All confusion matrix counts, F1 scores, ROC-AUC values, and ablation percentages cited in this report are programmatically generated by `src/evaluation/generate_audit_artifacts.py` directly from `data/predictions/amazon_predictions.parquet`, `data/predictions/yelp_predictions.parquet`, and the ablation experimental logs.
 * **Faculty Live Demonstration:** Follow [`demo/DEMO_SCRIPT.md`](../demo/DEMO_SCRIPT.md) for a complete 5-minute evaluation walkthrough.
