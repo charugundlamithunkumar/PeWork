@@ -1,75 +1,87 @@
 [
   {
-    "configuration": "Full Baseline (Week 1 GPU)",
-    "model_id": "full_45",
+    "configuration": "Week 1 GPU Baseline",
+    "model_id": "full_45_frozen",
     "features_count": 45,
-    "feature_scope": "All text, rating, reviewer & unclipped product aggregates",
+    "feature_scope": "All text, rating, reviewer & retrospective full-platform aggregates",
     "cv_ap": 0.906,
     "holdout_ap_all": 0.548,
-    "holdout_ap_minus3": 0.837,
-    "flagged_in_3_outliers": 4162,
+    "holdout_ap_excl_3": 0.837,
+    "flagged_in_3_outliers_37pct": 4162,
     "ap_drop_3_outliers": 0.289,
-    "mathematical_justification": "Severely vulnerable to product-count leakage: unclipped aggregate count flags all 4,162 reviews in top 3 products (only 492 true positives), collapsing AP by 0.289."
+    "scientific_justification": "Frozen GPU baseline flags all 4,162 reviews on 3 high-volume holdout products (492 positives); excluding those 3 products raises AP from 0.548 to 0.837."
   },
   {
-    "configuration": "Without Tier 1 Ratings",
+    "configuration": "Controlled Full Baseline (CPU Refit)",
+    "model_id": "full_45",
+    "features_count": 45,
+    "feature_scope": "Same 45 retrospective features refit on CPU for paired ablation",
+    "cv_ap": 0.906,
+    "holdout_ap_all": 0.517,
+    "holdout_ap_excl_3": 0.835,
+    "flagged_in_3_outliers_37pct": 4162,
+    "ap_drop_3_outliers": 0.318,
+    "scientific_justification": "Controlled CPU reference for paired product-count and rating-family ablations (0.517 all-product AP; 0.835 excluding the 3 high-volume products)."
+  },
+  {
+    "configuration": "Without Tier 1 Ratings (CPU)",
     "model_id": "minus_tier1_38",
     "features_count": 38,
-    "feature_scope": "Excludes review's own star rating & direct rating deviations (RD_raw, ERD, PR, NR)",
+    "feature_scope": "Excludes review star rating & direct rating deviations (RD_raw, ERD, PR, NR)",
     "cv_ap": 0.871,
     "holdout_ap_all": 0.485,
-    "holdout_ap_minus3": 0.799,
-    "flagged_in_3_outliers": 4162,
+    "holdout_ap_excl_3": 0.799,
+    "flagged_in_3_outliers_37pct": 4162,
     "ap_drop_3_outliers": 0.314,
-    "mathematical_justification": "Removing direct rating features reduces holdout AP by 0.038 on non-outlier products while retaining strong 0.871 CV AP, proving text & reviewer history hold substantial signal."
+    "scientific_justification": "Removing Tier 1 rating features lowers AP by 0.032 across all holdout products and 0.036 excluding the 3 outlier products while retaining 0.871 CV AP."
   },
   {
     "configuration": "No Rating Family (Canonical 32)",
     "model_id": "minus_family_32",
     "features_count": 32,
-    "feature_scope": "Excludes all Tier 1 and Tier 2 rating-derived features (bursts, concentration)",
+    "feature_scope": "Excludes all 13 Tier 1 and Tier 2 rating-derived features",
     "cv_ap": 0.86,
     "holdout_ap_all": 0.475,
-    "holdout_ap_minus3": 0.785,
-    "flagged_in_3_outliers": 4162,
+    "holdout_ap_excl_3": 0.785,
+    "flagged_in_3_outliers_37pct": 4162,
     "ap_drop_3_outliers": 0.31,
-    "mathematical_justification": "Removing all 13 rating-derived features incurs only a -0.042 paired product-bootstrap loss on clean products (95% CI [-0.064, -0.022]), confirming model robustness without rating dependence."
+    "scientific_justification": "Removing all 13 rating-derived features reduces AP by 0.042 across all 673 holdout products (95% bootstrap CI [-0.064, -0.022]) and 0.050 when the 3 outliers are excluded."
   },
   {
     "configuration": "44 Features (No Product Count)",
     "model_id": "full_44_no_prod_review_count",
     "features_count": 44,
-    "feature_scope": "Full feature set strictly omitting unclipped prod_review_count",
-    "cv_ap": 0.898,
+    "feature_scope": "Full feature set omitting retrospective prod_review_count",
+    "cv_ap": null,
     "holdout_ap_all": 0.819,
-    "holdout_ap_minus3": 0.837,
-    "flagged_in_3_outliers": 230,
+    "holdout_ap_excl_3": 0.837,
+    "flagged_in_3_outliers_37pct": 325,
     "ap_drop_3_outliers": 0.018,
-    "mathematical_justification": "Removing unclipped prod_review_count drops false alarms on outlier products from 4,162 to 230, immediately lifting all-product holdout AP from 0.548 to 0.819 (+0.271 AP gain)."
+    "scientific_justification": "Controlled removal of prod_review_count cuts 37%-cutoff outlier flags from 4,162 to 325 (230 at validation cutoff 0.4679) and lifts CPU holdout AP from 0.517 to 0.819."
   },
   {
-    "configuration": "31 Features (Universal Text & Reviewer)",
+    "configuration": "31 Features (No Family, No Count)",
     "model_id": "no_family_31_no_prod_review_count",
     "features_count": 31,
-    "feature_scope": "No rating family and no product count aggregate",
-    "cv_ap": 0.852,
+    "feature_scope": "No rating family and no prod_review_count aggregate",
+    "cv_ap": null,
     "holdout_ap_all": 0.761,
-    "holdout_ap_minus3": 0.786,
-    "flagged_in_3_outliers": 218,
+    "holdout_ap_excl_3": 0.786,
+    "flagged_in_3_outliers_37pct": 427,
     "ap_drop_3_outliers": 0.025,
-    "mathematical_justification": "Provides the most resilient domain-portable feature subset: immune to both rating bias and product volume distortions while retaining 0.761 AP on all held-out products."
+    "scientific_justification": "Omits both rating-derived features and prod_review_count while retaining 0.761 AP across all held-out products (427 outlier flags at 37%)."
   },
   {
     "configuration": "Earlier Product History (Prospective)",
     "model_id": "earlier_history",
-    "features_count": 45,
-    "feature_scope": "Strict temporal causal history computed only from strictly prior calendar dates",
-    "cv_ap": 0.914,
+    "features_count": 25,
+    "feature_scope": "18 current-review features + 7 causal prior-date product history features",
+    "cv_ap": null,
     "holdout_ap_all": 0.822,
-    "holdout_ap_minus3": 0.841,
-    "flagged_in_3_outliers": 203,
+    "holdout_ap_excl_3": 0.841,
+    "flagged_in_3_outliers_37pct": 251,
     "ap_drop_3_outliers": 0.019,
-    "mathematical_justification": "Best-performing model overall: enforcing strict point-in-time causal history naturally resolves the 3-product outlier failure, achieving 0.822 AP on all 673 held-out products."
+    "scientific_justification": "Best-performing holdout model overall: strictly causal prior-day product history limits 37%-cutoff outlier flags to 251 (203 at 0.4487) and reaches 0.822 AP (0.888 ROC-AUC)."
   },
   {
     "configuration": "Rating-Only Reference",
@@ -78,9 +90,9 @@
     "feature_scope": "Empirical training fold positive rate mapped directly to star ratings (1 to 5)",
     "cv_ap": 0.715,
     "holdout_ap_all": 0.629,
-    "holdout_ap_minus3": 0.658,
-    "flagged_in_3_outliers": 0,
+    "holdout_ap_excl_3": 0.658,
+    "flagged_in_3_outliers_37pct": 489,
     "ap_drop_3_outliers": 0.029,
-    "mathematical_justification": "Establishes the minimal baseline: demonstrates that star rating alone holds signal on Amazon (0.629 AP), but fails completely on new reviewers (AP drops to 0.279)."
+    "scientific_justification": "Minimal baseline showing star rating alone yields 0.629 AP on all holdout products, dropping to 0.279 AP on new reviewers."
   }
 ]

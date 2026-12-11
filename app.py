@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from src.ui_scoring import (
     ASSETS, MAX_ROWS, MAX_TEXT,
-    analyze_text_spans, calibrate_score, generate_verdict_reasoning, get_risk_tier,
+    analyze_text_spans, generate_verdict_reasoning, get_risk_tier,
     load_model, ranking_details, score_csv, score_review, what_if_ratings,
 )
 
@@ -69,7 +69,7 @@ COHORTS = {
 }
 
 MODELS = {
-    "earlier_history": "Earlier product history (causal)",
+    "earlier_history": "Earlier history (25 features)",
     "full_45_frozen": "Baseline · 45 features",
     "full_44_no_prod_review_count": "44 feats · No prod count",
     "no_family_32": "32 feats · No rating family",
@@ -185,9 +185,9 @@ def show_review():
                     st.error("The saved screening model could not be loaded or scored.", icon=":material/error:")
         result = st.session_state.review_result
         if result is None:
-            st.caption("Analyze a review or load a case example to view the calibrated probability, triage decision, and SHAP reasoning.")
+            st.caption("Analyze a review or load a case example to view the raw risk score, triage tier, and SHAP reasoning.")
             st.info(
-                "Live screening runs the 15-feature text-and-rating XGBoost model. Full-history and cross-platform benchmarks appear in Evaluation.",
+                "Live screening runs the 15-feature text-and-rating XGBoost model (0.725 AP on Amazon holdout). Full-history and cross-platform benchmarks appear in Evaluation.",
                 icon=":material/info:",
             )
             return
@@ -200,18 +200,17 @@ def show_review():
                 text=text,
                 rating=rating,
                 raw_score=score,
-                calibrated_score=calibrate_score(score),
+                calibrated_score=score,
                 risk_tier=get_risk_tier(score, threshold)[0],
                 shap_contributions=factors,
                 spans=None,
             )
-        calibrated = calibrate_score(score)
         tier_title, tier_action, tier_color, tier_bg = get_risk_tier(score, threshold)
 
-        risk, cal_col, cutoff = st.columns(3)
-        risk.metric("Raw risk score", f"{score:.1%}")
-        cal_col.metric("Calibrated risk", f"{calibrated:.1%}", help="Empirical probability calibrated on holdout deciles")
-        cutoff.metric("Flag threshold", f"{threshold:.1%}")
+        risk, tier_col, cutoff = st.columns(3)
+        risk.metric("Raw risk score", f"{score:.1%}", help="Uncalibrated score from the 15-feature text-and-rating XGBoost model")
+        tier_col.metric("Triage tier", tier_title, help="Low < 20.0% · Moderate 20.0%–36.97% · High ≥ 36.97%")
+        cutoff.metric("Flag cutoff", f"{threshold:.1%}", help=f"Frozen validation cutoff: {threshold:.2%} (rounded to 37.0%)")
 
         st.markdown(
             f'<div style="background-color:{tier_bg}; border-left: 4px solid {tier_color}; color:{tier_color}; '
@@ -291,8 +290,7 @@ def show_review():
                     color=alt.condition(alt.datum["Risk score"] >= threshold, alt.value("#D9381E"), alt.value("#248265")),
                     tooltip=[
                         "Rating:N",
-                        alt.Tooltip("Risk score:Q", format=".1%"),
-                        alt.Tooltip("Calibrated risk:Q", format=".1%"),
+                        alt.Tooltip("Risk score:Q", title="Raw risk score", format=".1%"),
                     ],
                 ).properties(height=135)
                 cutoff_line = alt.Chart(pd.DataFrame({"threshold": [threshold]})).mark_rule(
@@ -322,7 +320,7 @@ def show_batch():
     st.subheader("CSV Batch Triage")
     st.caption(
         f"Upload a UTF-8 CSV containing `review_text` and `rating` columns (up to {MAX_ROWS:,} rows). "
-        "Outputs include raw scores, calibrated probabilities, risk tiers, and the primary SHAP factor per review."
+        "Outputs include raw model scores, risk tiers (using the 36.97% cutoff), and the primary SHAP factor per review."
     )
     st.download_button(
         "Download CSV template",
@@ -360,7 +358,7 @@ def show_batch():
         invalid_col.metric("Invalid rows", f"{frame.Decision.eq('Invalid input').sum():,}", border=True)
 
         display_frame = frame.copy()
-        for pct_col in ("Risk score", "Calibrated risk", "Threshold"):
+        for pct_col in ("Risk score", "Threshold"):
             display_frame[pct_col] = display_frame[pct_col] * 100.0
         st.dataframe(
             display_frame,
@@ -368,7 +366,6 @@ def show_batch():
             width="stretch",
             column_config={
                 "Risk score": st.column_config.NumberColumn(format="%.1f%%"),
-                "Calibrated risk": st.column_config.NumberColumn(format="%.1f%%"),
                 "Threshold": st.column_config.NumberColumn(format="%.1f%%"),
             },
         )
@@ -400,7 +397,7 @@ def show_evaluation():
             icon=":material/info:",
         )
     if "minus3" in cohort:
-        st.caption("Sensitivity cohort: excludes the three extreme-volume holdout products flagged by unclipped product counts.")
+        st.caption("Sensitivity cohort: excludes the three extreme-volume holdout products flagged when retrospective prod_review_count is included.")
     for col, label, value in zip(
         st.columns(4),
         ["Reviews", "Positive rate", "Average precision", "ROC-AUC"],
@@ -440,21 +437,21 @@ def show_evaluation():
         st.dataframe(confusion, hide_index=True, width="stretch")
         st.caption(f"Frozen threshold {row.threshold:.4f} · Trapezoidal PR-AUC {row.pr_auc:.3f}")
 
-    st.subheader("Holdout Confusion Matrices (Threshold = 37.0%)")
-    st.caption("Standardized comparison across platforms at the 37.0% decision threshold used for production triage.")
+    st.subheader("Holdout Confusion Matrices (Common Cutoff = 37.0%)")
+    st.caption("Standardized comparison across platforms at the 37.0% decision cutoff.")
     cm_path = ROOT / "results" / "audit_artifacts" / "confusion_matrices.json"
     if cm_path.exists():
         try:
             with open(cm_path, "r", encoding="utf-8") as f:
                 cm_data = json.load(f)
 
-            cm_37 = [item for item in cm_data if item["threshold_type"] == "Calibrated (37.0%)"]
+            cm_37 = [item for item in cm_data if item["threshold_type"] == "Common Cutoff (37.0%)"]
             available_models = sorted({item["model_name"] for item in cm_37})
 
             selected_cm_model = st.selectbox(
                 "Model for 37% Confusion Matrix comparison",
                 available_models,
-                index=available_models.index("Earlier Product History (Prospective)") if "Earlier Product History (Prospective)" in available_models else 0,
+                index=available_models.index("Earlier Product History (25 Features)") if "Earlier Product History (25 Features)" in available_models else 0,
                 key="cm_model_select",
             )
 
@@ -513,10 +510,10 @@ def show_evaluation():
                 "configuration": "Subset / Architecture",
                 "features_count": "Features",
                 "cv_ap": "CV AP",
-                "holdout_ap_all": "Holdout AP (All)",
-                "holdout_ap_minus3": "Holdout AP (Clean)",
-                "flagged_in_3_outliers": "Outlier Flags (of 4,162)",
-                "mathematical_justification": "Scientific & Mathematical Justification",
+                "holdout_ap_all": "Holdout AP (All 673)",
+                "holdout_ap_excl_3": "Holdout AP (670 Excl. 3)",
+                "flagged_in_3_outliers_37pct": "Outlier Flags @ 37%",
+                "scientific_justification": "Scientific Justification",
             }
             st.dataframe(
                 sens_df[list(display_cols.keys())].rename(columns=display_cols),
@@ -524,18 +521,18 @@ def show_evaluation():
                 width="stretch",
                 column_config={
                     "CV AP": st.column_config.NumberColumn(format="%.3f"),
-                    "Holdout AP (All)": st.column_config.NumberColumn(format="%.3f"),
-                    "Holdout AP (Clean)": st.column_config.NumberColumn(format="%.3f"),
-                    "Outlier Flags (of 4,162)": st.column_config.NumberColumn(format="%d"),
+                    "Holdout AP (All 673)": st.column_config.NumberColumn(format="%.3f"),
+                    "Holdout AP (670 Excl. 3)": st.column_config.NumberColumn(format="%.3f"),
+                    "Outlier Flags @ 37%": st.column_config.NumberColumn(format="%d"),
                 },
             )
 
             st.markdown(
                 """
                 **Key Scientific Takeaways:**
-                * **1. Product Count Anomaly:** The unclipped `prod_review_count` feature produced 4,162 false flags on 3 dominating holdout products, dragging baseline holdout AP from 0.835 down to 0.517. Removing it (`full_44`) or enforcing causal point-in-time dates (`earlier_history`) permanently resolves this collapse (0.822 AP).
-                * **2. Rating-Family Signal Independence:** Ablating all 13 rating-derived features (`minus_family_32`) results in only a marginal 0.042 AP loss (paired bootstrap 95% CI [-0.064, -0.022]), demonstrating that textual linguistic features and behavioral ratios carry robust manipulation signal without rating dependence.
-                * **3. Production Deployment Rationale:** Live single-review screening relies on the 15-feature text-and-rating model. It isolates intrinsic text signals (purchase disclosures, promotional density, sentiment mismatch) while avoiding historical aggregation leakages that fail during cross-platform deployment.
+                * **1. 3-Product Sensitivity (`prod_review_count`):** In the controlled CPU comparison, removing `prod_review_count` (`full_44`) lifts all-holdout AP from 0.517 to 0.819 and reduces outlier flags at the common 37% cutoff from 4,162 to 325 (the separate GPU Week 1 baseline scored 0.548). Enforcing strictly causal prior-day history in the 25-feature `earlier_history` model cuts 37%-cutoff outlier flags to 251 and achieves 0.822 AP (0.888 ROC-AUC).
+                * **2. Rating-Family Signal Independence:** Ablating all 13 rating-derived features (`minus_family_32`) causes a 0.042 AP drop across all 673 holdout products (paired bootstrap 95% CI [-0.064, -0.022]), and a 0.050 AP drop with the 3 outlier products excluded, showing that linguistic and behavioral features retain substantial signal without rating dependence.
+                * **3. Standalone App Model:** Live single-review screening uses the 15-feature text-and-rating model (0.725 AP and 0.838 ROC-AUC on Amazon holdout; 4.0% all-holdout FPR; 0.358 AP on new reviewers). Triage tiers use raw scores against the frozen 36.97% (37.0%) cutoff.
                 """
             )
         except Exception as e:
@@ -590,7 +587,7 @@ if "review_text" not in st.session_state:
         st.session_state.review_result = None
 
 st.title("PeWork · Review Screening & Fraud Detection")
-st.caption("Screen English product reviews with calibrated risk probabilities, SHAP explanations, and cross-platform evaluation benchmarks.")
+st.caption("Screen English product reviews using raw model scores, SHAP explanations, and cross-platform evaluation benchmarks.")
 view = st.segmented_control(
     "Screening workspace",
     ["Single review", "CSV batch", "Evaluation"],

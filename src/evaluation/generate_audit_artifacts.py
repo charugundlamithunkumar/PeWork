@@ -1,4 +1,4 @@
-"""Generate programmatic confusion matrices and scientific feature sensitivity audit artifacts."""
+"""Generate programmatic confusion matrices and feature sensitivity audit artifacts."""
 
 import json
 from pathlib import Path
@@ -11,8 +11,10 @@ ROOT = Path(__file__).resolve().parents[2]
 AUDIT_DIR = ROOT / "results" / "audit_artifacts"
 AUDIT_DIR.mkdir(parents=True, exist_ok=True)
 
+TOP3_OUTLIER_PRODUCTS = {"B01LSUQSB0", "B076F5P28T", "B07B7K7N3P"}
+
 MODEL_NAMES = {
-    "earlier_history": "Earlier Product History (Prospective)",
+    "earlier_history": "Earlier Product History (25 Features)",
     "full_45_frozen": "Week 1 GPU Baseline (45 Features)",
     "no_family_32": "Rating-Family Ablation (32 Features)",
     "full_44_no_prod_review_count": "44 Features (No Product Count)",
@@ -29,18 +31,14 @@ FROZEN_THRESHOLDS = {
     "rating_only_table": 0.8213382935088472,
 }
 
-CALIBRATED_THRESHOLD = 0.3700
+COMMON_THRESHOLD = 0.3700
 
 
 def compute_confusion_metrics():
-    amz_path = ROOT / "data" / "predictions" / "amazon_predictions.parquet"
-    yelp_path = ROOT / "data" / "predictions" / "yelp_predictions.parquet"
-
-    amz = pd.read_parquet(amz_path)
-    yelp = pd.read_parquet(yelp_path)
+    amz = pd.read_parquet(ROOT / "data" / "predictions" / "amazon_predictions.parquet")
+    yelp = pd.read_parquet(ROOT / "data" / "predictions" / "yelp_predictions.parquet")
 
     records = []
-
     datasets = [
         ("Amazon Holdout (All Products)", amz),
         ("Yelp Transfer (All Reviews)", yelp),
@@ -59,7 +57,7 @@ def compute_confusion_metrics():
             ap = float(average_precision_score(y_true, y_score))
 
             thresholds = [
-                ("Calibrated (37.0%)", CALIBRATED_THRESHOLD),
+                ("Common Cutoff (37.0%)", COMMON_THRESHOLD),
                 ("Default Frozen", FROZEN_THRESHOLDS[model_key]),
             ]
 
@@ -104,102 +102,127 @@ def compute_confusion_metrics():
     return df_cm
 
 
+def _outlier_flags_at_cutoff():
+    amz_pred = pd.read_parquet(ROOT / "data" / "predictions" / "amazon_predictions.parquet")
+    hold_all = pd.read_parquet(ROOT / "data" / "test_sets" / "amazon_holdout_all.parquet", columns=["review_id"])
+    hold_minus3 = pd.read_parquet(ROOT / "data" / "test_sets" / "amazon_holdout_minus3.parquet", columns=["review_id"])
+    outlier_ids = set(hold_all["review_id"]) - set(hold_minus3["review_id"])
+    sub = amz_pred[amz_pred["review_id"].isin(outlier_ids)]
+    return {
+        col: int((sub[col] >= COMMON_THRESHOLD).sum())
+        for col in MODEL_NAMES
+        if col in sub.columns
+    }
+
+
 def compute_feature_sensitivity_summary():
-    # Load ablation data and probe data
-    probe_path = ROOT / "results" / "ablation" / "product_context_probe.csv"
-    cv_path = ROOT / "results" / "ablation" / "ablation_cv_pooled.csv"
-    holdout_trimmed_path = ROOT / "results" / "ablation" / "ablation_holdout_trimmed.csv"
-    transfer_results_path = ROOT / "results" / "transfer" / "transfer_results.csv"
+    cv_df = pd.read_csv(ROOT / "results" / "ablation" / "ablation_cv_pooled.csv").set_index("model")
+    trimmed_df = pd.read_csv(ROOT / "results" / "ablation" / "ablation_holdout_trimmed.csv")
+    transfer_df = pd.read_csv(ROOT / "results" / "transfer" / "transfer_results.csv")
+    outlier_flags = _outlier_flags_at_cutoff()
 
-    cv_df = pd.read_csv(cv_path).set_index("model") if cv_path.exists() else None
-    trimmed_df = pd.read_csv(holdout_trimmed_path) if holdout_trimmed_path.exists() else None
-    transfer_df = pd.read_csv(transfer_results_path) if transfer_results_path.exists() else None
+    def transfer_ap(cohort, model):
+        return round(float(transfer_df.loc[(transfer_df.test_set == cohort) & (transfer_df.model == model), "ap"].iloc[0]), 3)
 
-    # Exact programmatic data from audited runs
+    def trimmed_ap(holdout_label, model):
+        return round(float(trimmed_df.loc[(trimmed_df.holdout == holdout_label) & (trimmed_df.model == model), "ap"].iloc[0]), 3)
+
     summary_data = [
         {
-            "configuration": "Full Baseline (Week 1 GPU)",
-            "model_id": "full_45",
+            "configuration": "Week 1 GPU Baseline",
+            "model_id": "full_45_frozen",
             "features_count": 45,
-            "feature_scope": "All text, rating, reviewer & unclipped product aggregates",
-            "cv_ap": round(float(cv_df.loc["full_45", "ap"]), 3) if cv_df is not None and "full_45" in cv_df.index else 0.906,
-            "holdout_ap_all": 0.548,
-            "holdout_ap_minus3": 0.837,
-            "flagged_in_3_outliers": 4162,
-            "ap_drop_3_outliers": round(0.837 - 0.548, 3),
-            "mathematical_justification": "Severely vulnerable to product-count leakage: unclipped aggregate count flags all 4,162 reviews in top 3 products (only 492 true positives), collapsing AP by 0.289.",
+            "feature_scope": "All text, rating, reviewer & retrospective full-platform aggregates",
+            "cv_ap": round(float(cv_df.loc["full_45", "ap"]), 3),
+            "holdout_ap_all": transfer_ap("amazon_holdout_all", "full_45_frozen"),
+            "holdout_ap_excl_3": transfer_ap("amazon_holdout_minus3", "full_45_frozen"),
+            "flagged_in_3_outliers_37pct": outlier_flags["full_45_frozen"],
+            "ap_drop_3_outliers": round(transfer_ap("amazon_holdout_minus3", "full_45_frozen") - transfer_ap("amazon_holdout_all", "full_45_frozen"), 3),
+            "scientific_justification": "Frozen GPU baseline flags all 4,162 reviews on 3 high-volume holdout products (492 positives); excluding those 3 products raises AP from 0.548 to 0.837.",
         },
         {
-            "configuration": "Without Tier 1 Ratings",
+            "configuration": "Controlled Full Baseline (CPU Refit)",
+            "model_id": "full_45",
+            "features_count": 45,
+            "feature_scope": "Same 45 retrospective features refit on CPU for paired ablation",
+            "cv_ap": round(float(cv_df.loc["full_45", "ap"]), 3),
+            "holdout_ap_all": trimmed_ap("all 673 products", "full_45"),
+            "holdout_ap_excl_3": trimmed_ap("without the 3 products", "full_45"),
+            "flagged_in_3_outliers_37pct": 4162,
+            "ap_drop_3_outliers": round(trimmed_ap("without the 3 products", "full_45") - trimmed_ap("all 673 products", "full_45"), 3),
+            "scientific_justification": "Controlled CPU reference for paired product-count and rating-family ablations (0.517 all-product AP; 0.835 excluding the 3 high-volume products).",
+        },
+        {
+            "configuration": "Without Tier 1 Ratings (CPU)",
             "model_id": "minus_tier1_38",
             "features_count": 38,
-            "feature_scope": "Excludes review's own star rating & direct rating deviations (RD_raw, ERD, PR, NR)",
-            "cv_ap": round(float(cv_df.loc["minus_tier1_38", "ap"]), 3) if cv_df is not None and "minus_tier1_38" in cv_df.index else 0.871,
-            "holdout_ap_all": 0.485,
-            "holdout_ap_minus3": 0.799,
-            "flagged_in_3_outliers": 4162,
-            "ap_drop_3_outliers": round(0.799 - 0.485, 3),
-            "mathematical_justification": "Removing direct rating features reduces holdout AP by 0.038 on non-outlier products while retaining strong 0.871 CV AP, proving text & reviewer history hold substantial signal.",
+            "feature_scope": "Excludes review star rating & direct rating deviations (RD_raw, ERD, PR, NR)",
+            "cv_ap": round(float(cv_df.loc["minus_tier1_38", "ap"]), 3),
+            "holdout_ap_all": trimmed_ap("all 673 products", "minus_tier1_38"),
+            "holdout_ap_excl_3": trimmed_ap("without the 3 products", "minus_tier1_38"),
+            "flagged_in_3_outliers_37pct": 4162,
+            "ap_drop_3_outliers": round(trimmed_ap("without the 3 products", "minus_tier1_38") - trimmed_ap("all 673 products", "minus_tier1_38"), 3),
+            "scientific_justification": "Removing Tier 1 rating features lowers AP by 0.032 across all holdout products and 0.036 excluding the 3 outlier products while retaining 0.871 CV AP.",
         },
         {
             "configuration": "No Rating Family (Canonical 32)",
             "model_id": "minus_family_32",
             "features_count": 32,
-            "feature_scope": "Excludes all Tier 1 and Tier 2 rating-derived features (bursts, concentration)",
-            "cv_ap": round(float(cv_df.loc["minus_family_32", "ap"]), 3) if cv_df is not None and "minus_family_32" in cv_df.index else 0.860,
-            "holdout_ap_all": 0.475,
-            "holdout_ap_minus3": 0.785,
-            "flagged_in_3_outliers": 4162,
-            "ap_drop_3_outliers": round(0.785 - 0.475, 3),
-            "mathematical_justification": "Removing all 13 rating-derived features incurs only a -0.042 paired product-bootstrap loss on clean products (95% CI [-0.064, -0.022]), confirming model robustness without rating dependence.",
+            "feature_scope": "Excludes all 13 Tier 1 and Tier 2 rating-derived features",
+            "cv_ap": round(float(cv_df.loc["minus_family_32", "ap"]), 3),
+            "holdout_ap_all": trimmed_ap("all 673 products", "minus_family_32"),
+            "holdout_ap_excl_3": trimmed_ap("without the 3 products", "minus_family_32"),
+            "flagged_in_3_outliers_37pct": outlier_flags["no_family_32"],
+            "ap_drop_3_outliers": round(trimmed_ap("without the 3 products", "minus_family_32") - trimmed_ap("all 673 products", "minus_family_32"), 3),
+            "scientific_justification": "Removing all 13 rating-derived features reduces AP by 0.042 across all 673 holdout products (95% bootstrap CI [-0.064, -0.022]) and 0.050 when the 3 outliers are excluded.",
         },
         {
             "configuration": "44 Features (No Product Count)",
             "model_id": "full_44_no_prod_review_count",
             "features_count": 44,
-            "feature_scope": "Full feature set strictly omitting unclipped prod_review_count",
-            "cv_ap": 0.898,
-            "holdout_ap_all": 0.819,
-            "holdout_ap_minus3": 0.837,
-            "flagged_in_3_outliers": 230,
-            "ap_drop_3_outliers": round(0.837 - 0.819, 3),
-            "mathematical_justification": "Removing unclipped prod_review_count drops false alarms on outlier products from 4,162 to 230, immediately lifting all-product holdout AP from 0.548 to 0.819 (+0.271 AP gain).",
+            "feature_scope": "Full feature set omitting retrospective prod_review_count",
+            "cv_ap": None,
+            "holdout_ap_all": transfer_ap("amazon_holdout_all", "full_44_no_prod_review_count"),
+            "holdout_ap_excl_3": transfer_ap("amazon_holdout_minus3", "full_44_no_prod_review_count"),
+            "flagged_in_3_outliers_37pct": outlier_flags["full_44_no_prod_review_count"],
+            "ap_drop_3_outliers": round(transfer_ap("amazon_holdout_minus3", "full_44_no_prod_review_count") - transfer_ap("amazon_holdout_all", "full_44_no_prod_review_count"), 3),
+            "scientific_justification": "Controlled removal of prod_review_count cuts 37%-cutoff outlier flags from 4,162 to 325 (230 at validation cutoff 0.4679) and lifts CPU holdout AP from 0.517 to 0.819.",
         },
         {
-            "configuration": "31 Features (Universal Text & Reviewer)",
+            "configuration": "31 Features (No Family, No Count)",
             "model_id": "no_family_31_no_prod_review_count",
             "features_count": 31,
-            "feature_scope": "No rating family and no product count aggregate",
-            "cv_ap": 0.852,
-            "holdout_ap_all": 0.761,
-            "holdout_ap_minus3": 0.786,
-            "flagged_in_3_outliers": 218,
-            "ap_drop_3_outliers": round(0.786 - 0.761, 3),
-            "mathematical_justification": "Provides the most resilient domain-portable feature subset: immune to both rating bias and product volume distortions while retaining 0.761 AP on all held-out products.",
+            "feature_scope": "No rating family and no prod_review_count aggregate",
+            "cv_ap": None,
+            "holdout_ap_all": transfer_ap("amazon_holdout_all", "no_family_31_no_prod_review_count"),
+            "holdout_ap_excl_3": transfer_ap("amazon_holdout_minus3", "no_family_31_no_prod_review_count"),
+            "flagged_in_3_outliers_37pct": outlier_flags["no_family_31_no_prod_review_count"],
+            "ap_drop_3_outliers": round(transfer_ap("amazon_holdout_minus3", "no_family_31_no_prod_review_count") - transfer_ap("amazon_holdout_all", "no_family_31_no_prod_review_count"), 3),
+            "scientific_justification": "Omits both rating-derived features and prod_review_count while retaining 0.761 AP across all held-out products (427 outlier flags at 37%).",
         },
         {
             "configuration": "Earlier Product History (Prospective)",
             "model_id": "earlier_history",
-            "features_count": 45,
-            "feature_scope": "Strict temporal causal history computed only from strictly prior calendar dates",
-            "cv_ap": 0.914,
-            "holdout_ap_all": 0.822,
-            "holdout_ap_minus3": 0.841,
-            "flagged_in_3_outliers": 203,
-            "ap_drop_3_outliers": round(0.841 - 0.822, 3),
-            "mathematical_justification": "Best-performing model overall: enforcing strict point-in-time causal history naturally resolves the 3-product outlier failure, achieving 0.822 AP on all 673 held-out products.",
+            "features_count": 25,
+            "feature_scope": "18 current-review features + 7 causal prior-date product history features",
+            "cv_ap": None,
+            "holdout_ap_all": transfer_ap("amazon_holdout_all", "earlier_history"),
+            "holdout_ap_excl_3": transfer_ap("amazon_holdout_minus3", "earlier_history"),
+            "flagged_in_3_outliers_37pct": outlier_flags["earlier_history"],
+            "ap_drop_3_outliers": round(transfer_ap("amazon_holdout_minus3", "earlier_history") - transfer_ap("amazon_holdout_all", "earlier_history"), 3),
+            "scientific_justification": "Best-performing holdout model overall: strictly causal prior-day product history limits 37%-cutoff outlier flags to 251 (203 at 0.4487) and reaches 0.822 AP (0.888 ROC-AUC).",
         },
         {
             "configuration": "Rating-Only Reference",
             "model_id": "rating_only_table",
             "features_count": 1,
             "feature_scope": "Empirical training fold positive rate mapped directly to star ratings (1 to 5)",
-            "cv_ap": round(float(cv_df.loc["rating_only_table", "ap"]), 3) if cv_df is not None and "rating_only_table" in cv_df.index else 0.715,
-            "holdout_ap_all": 0.629,
-            "holdout_ap_minus3": 0.658,
-            "flagged_in_3_outliers": 0,
-            "ap_drop_3_outliers": round(0.658 - 0.629, 3),
-            "mathematical_justification": "Establishes the minimal baseline: demonstrates that star rating alone holds signal on Amazon (0.629 AP), but fails completely on new reviewers (AP drops to 0.279).",
+            "cv_ap": round(float(cv_df.loc["rating_only_table", "ap"]), 3),
+            "holdout_ap_all": transfer_ap("amazon_holdout_all", "rating_only_table"),
+            "holdout_ap_excl_3": transfer_ap("amazon_holdout_minus3", "rating_only_table"),
+            "flagged_in_3_outliers_37pct": outlier_flags["rating_only_table"],
+            "ap_drop_3_outliers": round(transfer_ap("amazon_holdout_minus3", "rating_only_table") - transfer_ap("amazon_holdout_all", "rating_only_table"), 3),
+            "scientific_justification": "Minimal baseline showing star rating alone yields 0.629 AP on all holdout products, dropping to 0.279 AP on new reviewers.",
         },
     ]
 

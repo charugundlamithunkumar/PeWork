@@ -30,13 +30,13 @@ LABELS = {
     "purchase_declaration_count": "Purchase declarations",
 }
 
-# Empirical validation deciles for score calibration
+# Legacy Week 1 (45-feature) baseline holdout deciles (unvalidated for the 15-feature app model)
 RAW_CAL_POINTS = np.array([0.0, 0.015, 0.025, 0.033, 0.042, 0.053, 0.068, 0.095, 0.208, 0.875, 0.996, 1.0])
 OBS_CAL_POINTS = np.array([0.03, 0.0389, 0.0379, 0.0438, 0.0484, 0.0631, 0.0817, 0.1107, 0.1969, 0.8378, 0.5580, 0.60])
 
 
 def calibrate_score(raw_score):
-    """Map raw model probability to empirical calibrated risk based on validation deciles."""
+    """Legacy Week 1 baseline decile mapping (unvalidated for the 15-feature app model)."""
     return float(np.interp(np.clip(raw_score, 0.0, 1.0), RAW_CAL_POINTS, OBS_CAL_POINTS))
 
 
@@ -301,13 +301,13 @@ def generate_verdict_reasoning(text, rating, raw_score, calibrated_score, risk_t
     else:
         clean_tier = "Low Risk"
 
-    # 1. Verdict sentence
+    # 1. Verdict sentence (grounded in raw model score and frozen 36.97% cutoff)
     if clean_tier == "High Risk":
-        s1 = f"Flagged as High Risk ({calibrated_score:.1%} calibrated probability, exceeding the 37.0% inspection cutoff)."
+        s1 = f"Flagged as High Risk ({raw_score:.1%} raw model score, exceeding the 36.97% [37.0%] inspection cutoff)."
     elif clean_tier == "Moderate Risk":
-        s1 = f"Placed on Watchlist as Moderate Risk ({calibrated_score:.1%} calibrated probability, positioned in the 20%–37% review band)."
+        s1 = f"Placed on Watchlist as Moderate Risk ({raw_score:.1%} raw model score, in the 20.0%–36.97% review band)."
     else:
-        s1 = f"Cleared as Low Risk ({calibrated_score:.1%} calibrated probability, well below the 37.0% inspection cutoff)."
+        s1 = f"Cleared as Low Risk ({raw_score:.1%} raw model score, well below the 36.97% [37.0%] inspection cutoff)."
 
     # 2. Primary reason sentence
     if matched_purchase:
@@ -459,7 +459,7 @@ def ranking_details(data, references):
 
 
 def what_if_ratings(bundle, text):
-    """Compute predicted scores and calibration across all 5 star ratings for this review."""
+    """Compute raw predicted risk scores across all 5 star ratings for this review."""
     model, spec = bundle
     columns = spec["features"]
     records = [review_features(text, r) for r in (1, 2, 3, 4, 5)]
@@ -467,19 +467,17 @@ def what_if_ratings(bundle, text):
     scores = models.predict(model, df, "xgb", columns)
     results = []
     for r, score in zip((1, 2, 3, 4, 5), scores):
-        calibrated = calibrate_score(score)
         results.append({
             "Rating": f"{r} ★",
             "Star": r,
             "Risk score": float(score),
-            "Calibrated risk": float(calibrated),
             "Flagged": bool(score >= spec["threshold"]),
         })
     return pd.DataFrame(results)
 
 
 def score_csv(bundle, payload):
-    """Return an enriched score, risk tier, and top diagnostic factor for each CSV record."""
+    """Return raw risk score, triage tier, and top diagnostic factor for each CSV record."""
     rows = csv.reader(StringIO(payload.decode("utf-8-sig"), newline=""), strict=True)
     header = [name.strip().lower() for name in next(rows, [])]
     if header.count("review_text") != 1 or header.count("rating") != 1:
@@ -494,7 +492,6 @@ def score_csv(bundle, payload):
             "Row": number,
             "Rating": None,
             "Risk score": np.nan,
-            "Calibrated risk": np.nan,
             "Risk tier": "Invalid",
             "Top factor": "",
             "Threshold": spec["threshold"],
@@ -520,7 +517,6 @@ def score_csv(bundle, payload):
         scores = models.predict(model, df_val, "xgb", spec["features"])
         shap_vals = models.shap_values(model, df_val, spec["features"])[:, :-1]
         for idx, (position, score) in enumerate(zip(positions, scores)):
-            calibrated = calibrate_score(score)
             tier_name, _, _, _ = get_risk_tier(score, spec["threshold"])
 
             row_shaps = shap_vals[idx]
@@ -529,7 +525,6 @@ def score_csv(bundle, payload):
             top_sign = "+" if row_shaps[max_idx] > 0 else "-"
 
             results[position]["Risk score"] = float(score)
-            results[position]["Calibrated risk"] = float(calibrated)
             results[position]["Risk tier"] = tier_name
             results[position]["Top factor"] = f"{top_feat_name} ({top_sign})"
             results[position]["Decision"] = "Flag for review" if score >= spec["threshold"] else "Below threshold"

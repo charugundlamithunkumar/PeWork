@@ -168,7 +168,7 @@
   </div>
 
   <div class="callout">
-    <strong>Executive Summary:</strong> PeWork investigates the detection of fraudulent product reviews using XGBoost models trained on Amazon data and evaluates cross-platform generalization to 358k Yelp restaurant reviews. We introduce strict causal point-in-time splits, empirical decile probability calibration, and a production Streamlit decision-support application with real-time text highlighting and what-if counterfactual sensitivity.
+    <strong>Executive Summary:</strong> PeWork investigates the detection of fraudulent product reviews using XGBoost models trained on Amazon data and evaluates cross-platform generalization to 358k Yelp restaurant reviews. We compare a 45-feature retrospective baseline against a 25-feature causal product-history model (0.822 AP, 0.888 ROC-AUC on Amazon holdout) and a standalone 15-feature text-and-stars app model (0.725 AP, 0.838 ROC-AUC, 4.0% all-holdout FPR, 0.358 AP on new reviewers) served via a Streamlit decision-support application.
   </div>
 
   <h2>1. Pipeline Architecture &amp; Modules</h2>
@@ -226,11 +226,11 @@
         <td>673 held-out products disjoint from development.</td>
       </tr>
       <tr>
-        <td><strong>Amazon Holdout (Clean / Minus 3)</strong></td>
+        <td><strong>Amazon Holdout (Excl. 3 Products)</strong></td>
         <td>70,030</td>
         <td>14,474</td>
         <td>20.67%</td>
-        <td>Sensitivity check excluding 3 massive products.</td>
+        <td>Exploratory sensitivity check excluding 3 massive products.</td>
       </tr>
       <tr>
         <td><strong>Amazon Holdout (New Reviewers)</strong></td>
@@ -264,21 +264,30 @@
         <th>Subset / Architecture</th>
         <th>Feats</th>
         <th>CV AP</th>
-        <th>Holdout AP (All)</th>
-        <th>Holdout AP (Clean)</th>
-        <th>Outlier Flags (of 4,162)</th>
-        <th>Mathematical & Scientific Justification</th>
+        <th>Holdout AP (All 673)</th>
+        <th>Holdout AP (670 Excl. 3)</th>
+        <th>Outlier Flags @ 37%</th>
+        <th>Scientific Justification</th>
       </tr>
     </thead>
     <tbody>
       <tr>
-        <td><strong>Full Baseline (Week 1 GPU)</strong></td>
+        <td><strong>Week 1 GPU Baseline</strong></td>
         <td>45</td>
         <td><strong>0.906</strong></td>
         <td>0.548</td>
         <td>0.837</td>
         <td>4,162</td>
-        <td><strong>Severe Leakage Failure:</strong> Unclipped product count flags all 4,162 reviews on 3 outlier products, dropping AP by 0.289.</td>
+        <td><strong>3-Product Sensitivity:</strong> Retrospective <code>prod_review_count</code> flagged all 4,162 reviews on 3 large holdout products (492 positives).</td>
+      </tr>
+      <tr>
+        <td><strong>Controlled CPU Baseline</strong></td>
+        <td>45</td>
+        <td><strong>0.906</strong></td>
+        <td>0.517</td>
+        <td>0.835</td>
+        <td>4,162</td>
+        <td>Controlled CPU reference for paired product-count and rating-family ablations.</td>
       </tr>
       <tr>
         <td><strong>Without Tier 1 Ratings</strong></td>
@@ -287,7 +296,7 @@
         <td>0.485</td>
         <td>0.799</td>
         <td>4,162</td>
-        <td>Dropping review rating reduces clean holdout AP by only 0.038, proving text and behavioral features carry strong standalone signal.</td>
+        <td>Dropping Tier 1 rating features reduces AP by 0.032 across all holdout products and 0.036 excluding the 3 outliers.</td>
       </tr>
       <tr>
         <td><strong>No Rating Family (32 Feats)</strong></td>
@@ -296,34 +305,43 @@
         <td>0.475</td>
         <td>0.785</td>
         <td>4,162</td>
-        <td>Paired product bootstrap confirms only a -0.042 AP loss when discarding all rating dynamics (95% CI [-0.064, -0.022]).</td>
+        <td>Paired product bootstrap shows a -0.042 AP change across all 673 holdout products (95% CI [-0.064, -0.022]) and -0.050 AP excluding the 3 outliers.</td>
       </tr>
       <tr>
         <td><strong>44 Feats (No Product Count)</strong></td>
         <td>44</td>
-        <td>0.898</td>
+        <td>—</td>
         <td><strong>0.819</strong></td>
         <td>0.837</td>
-        <td>230</td>
-        <td><strong>Direct Outlier Cure:</strong> Omitting unclipped product count cuts false alarms from 4,162 to 230, lifting holdout AP from 0.548 to 0.819.</td>
+        <td>325</td>
+        <td><strong>Controlled Product-Count Comparison:</strong> Omitting <code>prod_review_count</code> cuts 37%-cutoff outlier flags to 325 (230 at 0.4679) and lifts CPU AP from 0.517 to 0.819.</td>
       </tr>
       <tr>
-        <td><strong>31 Feats (Universal Subset)</strong></td>
+        <td><strong>31 Feats (No Family, No Count)</strong></td>
         <td>31</td>
-        <td>0.852</td>
+        <td>—</td>
         <td>0.761</td>
         <td>0.786</td>
-        <td>218</td>
-        <td><strong>Optimal Domain-Portable Architecture:</strong> Immune to rating bias and volume distortions while retaining 0.761 AP.</td>
+        <td>427</td>
+        <td>Omits both rating-derived features and <code>prod_review_count</code> while retaining 0.761 AP across all held-out products.</td>
       </tr>
       <tr>
         <td><strong>Earlier Product History</strong></td>
-        <td>45</td>
-        <td><strong>0.914</strong></td>
+        <td>25</td>
+        <td>—</td>
         <td><strong>0.822</strong></td>
         <td><strong>0.841</strong></td>
-        <td>203</td>
-        <td><strong>Optimal Overall Model:</strong> Enforcing strict point-in-time causal ordering cures the 3-product anomaly without discarding features.</td>
+        <td>251</td>
+        <td><strong>Best Holdout Model:</strong> 18 current-review + 7 causal prior-date product features; 251 outlier flags at 37% (203 at 0.4487) and 0.888 ROC-AUC.</td>
+      </tr>
+      <tr>
+        <td><strong>App Text-and-Stars</strong></td>
+        <td>15</td>
+        <td>—</td>
+        <td>0.725</td>
+        <td>0.747</td>
+        <td>—</td>
+        <td><strong>Live UI Model:</strong> 0.725 AP, 0.838 ROC-AUC, 4.0% all-holdout FPR (0.358 AP on new reviewers) using raw scores at the 36.97% cutoff.</td>
       </tr>
       <tr>
         <td><strong>Rating-Only Reference</strong></td>
@@ -332,7 +350,7 @@
         <td>0.629</td>
         <td>0.658</td>
         <td>0</td>
-        <td>Minimal baseline showing star rating carries baseline signal on Amazon (0.629 AP) but fails on new reviewers (0.279 AP).</td>
+        <td>Minimal baseline showing star rating carries 0.629 AP on Amazon holdout but drops to 0.279 AP on new reviewers.</td>
       </tr>
     </tbody>
   </table>
@@ -397,13 +415,8 @@
     </div>
   </div>
 
-  <h2>5. Empirical Decile Probability Calibration</h2>
-  <p>The holdout calibration audit uncovered severe miscalibration in uncalibrated raw scores: in the top score decile (mean predicted probability 99.6%), the empirical fraud rate was only 55.8%. To resolve this for production triage, we mapped raw model outputs through holdout deciles using monotonic interpolation:</p>
-  <pre><code>RAW_CAL_POINTS = np.array([0.0, 0.015, 0.025, 0.033, 0.042, 0.053, 0.068, 0.095, 0.208, 0.875, 0.996, 1.0])
-OBS_CAL_POINTS = np.array([0.03, 0.0389, 0.0379, 0.0438, 0.0484, 0.0631, 0.0817, 0.1107, 0.1969, 0.8378, 0.5580, 0.60])
-
-def calibrate_score(raw_score):
-    return float(np.interp(np.clip(raw_score, 0.0, 1.0), RAW_CAL_POINTS, OBS_CAL_POINTS))</code></pre>
+  <h2>5. Baseline Calibration Audit &amp; Live App Scoring</h2>
+  <p>The holdout calibration audit uncovered overconfidence in the top decile of the Week 1 45-feature baseline: at a mean predicted score of 99.6%, the empirical positive rate was only 55.8% (Brier score 0.112 vs. 0.070 for the 25-feature earlier-history model). In the live Streamlit app, triage tiers (Low &lt; 20%, Moderate 20–36.97%, High ≥ 36.97% / 37.0% rounded) use the <strong>raw model score</strong> from the standalone 15-feature text-and-stars model, which is uncalibrated and evaluated directly on its frozen validation cutoff.</p>
 
   <h2>6. Cross-Platform Transfer Dynamics (Amazon vs Yelp)</h2>
   <div class="callout">
@@ -418,9 +431,9 @@ def calibrate_score(raw_score):
   <h2>7. Production Streamlit Decision Support System</h2>
   <ul>
     <li><strong>Interactive Phrase Highlighter:</strong> Identifies and color-codes purchase declarations (red), promo keywords (amber), slang (purple), and character repetitions (blue) in real-time.</li>
-    <li><strong>3-Tier Triage Framework:</strong> Low Risk (&lt;20%, Automated Approval), Moderate Risk (20–37%, Watchlist), and High Risk (≥37%, Manual Inspection Required).</li>
+    <li><strong>3-Tier Raw-Score Triage:</strong> Low Risk (&lt;20.0%, Automated Approval), Moderate Risk (20.0–36.97%, Watchlist), and High Risk (≥36.97% [37.0%], Manual Inspection Required).</li>
     <li><strong>What-If Star-Rating Simulator:</strong> Evaluates the same review across 1★ through 5★ with an Altair sensitivity bar chart and threshold cutoff line.</li>
-    <li><strong>CSV Batch Triage & Enriched Export:</strong> Processes up to 5,000 reviews and outputs an enriched CSV with Calibrated Risk, Risk Tier, and Top Driving SHAP Factors.</li>
+    <li><strong>CSV Batch Triage & Enriched Export:</strong> Processes up to 5,000 reviews and outputs an enriched CSV with Raw Risk Score, Risk Tier, Cutoff, and Top Driving SHAP Factors.</li>
   </ul>
 
   <h2>8. Phase 2 Research Roadmap (Jan–Feb 2027)</h2>
